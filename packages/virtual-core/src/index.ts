@@ -1924,7 +1924,7 @@ export class Virtualizer<
 
       const measurements = this.measurementsCache.slice(0, min)
 
-      // ✅ Performance: Track last item index per lane for O(1) lookup
+      // Per-lane terminal item (index + end) used for shortest-lane placement.
       const laneLastIndex: Array<number | undefined> = new Array(lanes).fill(
         undefined,
       )
@@ -1936,13 +1936,23 @@ export class Virtualizer<
       const laneEnds = new Float64Array(lanes)
       let filledLanes = 0
 
-      // Initialize from existing measurements (before min)
-      for (let m = 0; m < min; m++) {
-        const item = measurements[m]
-        if (item) {
-          if (laneLastIndex[item.lane] === undefined) filledLanes++
+      // Seed each lane's terminal item from the retained prefix (indices
+      // below `min`; the items above `min` are exactly what this rebuild will
+      // reposition, so the prefix itself never changes). Scan the prefix
+      // backward and stop as soon as every lane is seen: in a masonry layout
+      // each lane's last item sits within the final ~`lanes` prefix entries,
+      // so this touches O(lanes) items instead of walking all `min` of them.
+      // The old forward O(min) walk on every rebuild made measuring cards on
+      // a long multi-lane list cost O(n²) — one growing scan per measured
+      // card, churning into the visible stutter described in #reczz28.
+      // Reading the actual (dense) prefix also stays correct in 'measured'
+      // mode, where uncached items may change lanes between rebuilds.
+      for (let m = min - 1; m >= 0 && filledLanes < lanes; m--) {
+        const item = measurements[m]!
+        if (laneLastIndex[item.lane] === undefined) {
           laneLastIndex[item.lane] = m
           laneEnds[item.lane] = item.end
+          filledLanes++
         }
       }
 
